@@ -133,6 +133,11 @@ type Options struct {
 	UIAuthHeader string
 	// UIAllowedUsers are the users the UI admits, matched case-insensitively.
 	UIAllowedUsers []string
+	// UILocked refuses every UI request but the health checks: UI
+	// authentication is not configured, and an open UI was not asked for.
+	// The webhook and the runner API carry on, so a deployment that has not
+	// caught up with its config still triages alerts.
+	UILocked bool
 	// WebhookToken, when set, is the bearer token Alertmanager must send.
 	WebhookToken string
 }
@@ -185,6 +190,11 @@ func (s *Server) UIHandler() http.Handler {
 		_, _ = io.WriteString(w, "ok\n")
 	})
 	mux.HandleFunc("GET /readyz", s.readyz)
+	// Also on the metrics port. Kept here so a deployment still scraping
+	// this port keeps its metrics (and AlertAgentDown stays quiet) across an
+	// image bump; behind the gateway's sign-in it is no more exposed than
+	// the UI.
+	mux.Handle("GET /metrics", s.metricsHandler())
 	mux.HandleFunc("GET /{$}", s.incidentList)
 	mux.HandleFunc("GET /incidents/{id}", s.incidentDetail)
 	mux.HandleFunc("GET /runs/{id}", s.runDetail)
@@ -209,12 +219,16 @@ func (s *Server) UIHandler() http.Handler {
 	return securityHeaders(s.uiAuth(http.NewCrossOriginProtection().Handler(mux)))
 }
 
-// MetricsHandler serves /metrics on a port of its own, so the UI port can
-// admit the authenticating proxy and nothing else.
+// MetricsHandler serves /metrics on a port of its own, so Prometheus needs
+// no way into the UI port, which admits the authenticating proxy alone.
 func (s *Server) MetricsHandler() http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("GET /metrics", promhttp.HandlerFor(s.metrics.registry, promhttp.HandlerOpts{}))
+	mux.Handle("GET /metrics", s.metricsHandler())
 	return mux
+}
+
+func (s *Server) metricsHandler() http.Handler {
+	return promhttp.HandlerFor(s.metrics.registry, promhttp.HandlerOpts{})
 }
 
 // contentSecurityPolicy keeps every page to this origin. The agent's
@@ -237,15 +251,21 @@ func securityHeaders(next http.Handler) http.Handler {
 // uiAuth admits only allowlisted users, as named by the proxy's header. The
 // NetworkPolicy lets only the proxy reach this port, and the proxy
 // overwrites the header, so a client cannot supply its own. Health checks
-// come from the kubelet, not through the proxy, and stay open. Every change
+// come from the kubelet, not through the proxy, and stay open, as does
+// /metrics (see UIHandler). Every change
 // is logged with who made it.
 func (s *Server) uiAuth(next http.Handler) http.Handler {
-	if s.opts.UIAuthHeader == "" {
+	if s.opts.UIAuthHeader == "" && !s.opts.UILocked {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
+		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" || r.URL.Path == "/metrics" {
 			next.ServeHTTP(w, r)
+			return
+		}
+		if s.opts.UILocked {
+			http.Error(w, "The UI is locked: UI authentication is not configured. Set UI_AUTH_HEADER and UI_ALLOWED_USERS "+
+				"(or UI_INSECURE_NO_AUTH=true to leave it open) on the controller.", http.StatusServiceUnavailable)
 			return
 		}
 		user := strings.TrimSpace(r.Header.Get(s.opts.UIAuthHeader))

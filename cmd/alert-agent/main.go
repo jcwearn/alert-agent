@@ -93,9 +93,7 @@ func runController(ctx context.Context) error {
 		ChatMaxPerThreadHour: envInt("CHAT_MAX_PER_THREAD_HOUR", envInt("CHAT_MAX_PER_PR_HOUR", 4)),
 		RunbookURL:           os.Getenv("RUNBOOK_URL"),
 	}
-	if err := uiAuthFromEnv(&opts); err != nil {
-		return err
-	}
+	uiAuthFromEnv(&opts)
 	if opts.WebhookToken, err = webhookToken(); err != nil {
 		return err
 	}
@@ -149,11 +147,12 @@ func runController(ctx context.Context) error {
 	return srv.Run(ctx, addrs[0], addrs[1], addrs[2], addrs[3])
 }
 
-// uiAuthFromEnv configures UI authentication. It fails closed: without
-// UI_AUTH_HEADER and UI_ALLOWED_USERS the controller refuses to start,
-// unless UI_INSECURE_NO_AUTH=true says the UI may be open (local
-// development only).
-func uiAuthFromEnv(opts *controller.Options) error {
+// uiAuthFromEnv configures UI authentication. It fails closed, but only for
+// the UI: without UI_AUTH_HEADER and UI_ALLOWED_USERS the UI is locked,
+// unless UI_INSECURE_NO_AUTH=true says it may be open (local development
+// only). The controller still starts, so an image bump that lands before its
+// config keeps triaging alerts.
+func uiAuthFromEnv(opts *controller.Options) {
 	opts.UIAuthHeader = strings.TrimSpace(os.Getenv("UI_AUTH_HEADER"))
 	for _, v := range strings.Split(os.Getenv("UI_ALLOWED_USERS"), ",") {
 		if v = strings.TrimSpace(v); v != "" {
@@ -163,15 +162,15 @@ func uiAuthFromEnv(opts *controller.Options) error {
 	switch {
 	case opts.UIAuthHeader != "" && len(opts.UIAllowedUsers) > 0:
 		slog.Info("ui authentication on", "header", opts.UIAuthHeader, "users", len(opts.UIAllowedUsers))
-		return nil
 	case opts.UIAuthHeader != "":
-		return errors.New("UI_AUTH_HEADER is set but UI_ALLOWED_USERS is empty: nobody could use the UI")
+		opts.UILocked = true
+		slog.Error("UI locked: UI_AUTH_HEADER is set but UI_ALLOWED_USERS is empty, so nobody could use it")
 	case os.Getenv("UI_INSECURE_NO_AUTH") == "true":
 		slog.Warn("UI_INSECURE_NO_AUTH=true: anyone who can reach the UI can approve cluster actions and drive the agent")
-		return nil
 	default:
-		return errors.New("set UI_AUTH_HEADER and UI_ALLOWED_USERS (the header your authenticating proxy sets), " +
-			"or UI_INSECURE_NO_AUTH=true for local development")
+		opts.UILocked = true
+		slog.Error("UI locked: set UI_AUTH_HEADER and UI_ALLOWED_USERS (the header your authenticating proxy sets), " +
+			"or UI_INSECURE_NO_AUTH=true for local development; alerts are still triaged")
 	}
 }
 

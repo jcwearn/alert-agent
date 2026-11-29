@@ -393,6 +393,29 @@ func TestUIAuthAdmitsOnlyAllowlistedUsers(t *testing.T) {
 	}
 }
 
+func TestLockedUIRefusesAllButHealthChecks(t *testing.T) {
+	fs := &fakeStore{result: store.RecordResult{IncidentID: 7, Created: true}}
+	s := New(fs, Options{UILocked: true}, nil, nil)
+	for _, c := range []struct {
+		method, path string
+		want         int
+	}{
+		{http.MethodGet, "/", http.StatusServiceUnavailable},
+		{http.MethodPost, "/actions/pause", http.StatusServiceUnavailable},
+		{http.MethodGet, "/api/chat/threads", http.StatusServiceUnavailable},
+		{http.MethodGet, "/healthz", http.StatusOK},
+		{http.MethodGet, "/readyz", http.StatusOK},
+	} {
+		if status, _ := doWith(t, s.UIHandler(), c.method, c.path, "", map[string]string{"X-Auth-Email": "owner@example.com"}); status != c.want {
+			t.Errorf("%s %s: status %d, want %d", c.method, c.path, status, c.want)
+		}
+	}
+	// Triage carries on.
+	if status, _ := do(t, s.WebhookHandler(), http.MethodPost, "/webhook/alertmanager", validPayload); status != http.StatusNoContent {
+		t.Errorf("webhook with the UI locked: status %d", status)
+	}
+}
+
 func TestUIAuthOffWithoutHeaderName(t *testing.T) {
 	s := New(&fakeStore{}, Options{}, nil, nil)
 	if status, _ := doWith(t, s.UIHandler(), http.MethodGet, "/", "", nil); status != http.StatusOK {
@@ -414,12 +437,16 @@ func TestUISecurityHeaders(t *testing.T) {
 	}
 }
 
-func TestMetricsOnlyOnMetricsPort(t *testing.T) {
-	s := New(&fakeStore{}, Options{}, nil, nil)
-	if status, _ := do(t, s.UIHandler(), http.MethodGet, "/metrics", ""); status == http.StatusOK {
-		t.Error("/metrics is still served on the UI port")
-	}
-	if status, body := do(t, s.MetricsHandler(), http.MethodGet, "/metrics", ""); status != http.StatusOK || !strings.Contains(body, "alert_agent_") {
-		t.Errorf("metrics port: %d", status)
+// /metrics answers on both ports, even with the UI locked, so an image bump
+// that lands before its PodMonitor change keeps the scrape (and
+// AlertAgentDown) healthy.
+func TestMetricsOnBothPortsEvenWhenLocked(t *testing.T) {
+	for _, opts := range []Options{{}, {UILocked: true}, {UIAuthHeader: "X-Auth-Email", UIAllowedUsers: []string{"a@example.com"}}} {
+		s := New(&fakeStore{}, opts, nil, nil)
+		for name, h := range map[string]http.Handler{"ui": s.UIHandler(), "metrics": s.MetricsHandler()} {
+			if status, body := do(t, h, http.MethodGet, "/metrics", ""); status != http.StatusOK || !strings.Contains(body, "alert_agent_") {
+				t.Errorf("%+v %s port: status %d", opts, name, status)
+			}
+		}
 	}
 }
