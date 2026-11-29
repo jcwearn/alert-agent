@@ -119,6 +119,37 @@ func checkChanges(changes []change) error {
 	return nil
 }
 
+// isKustomization reports whether p is a file kustomize reads as a
+// kustomization.
+func isKustomization(p string) bool {
+	base := p[strings.LastIndex(p, "/")+1:]
+	return base == "kustomization.yaml" || base == "kustomization.yml" || base == "Kustomization"
+}
+
+// remoteMarkers are what a kustomization uses to fetch from the network:
+// URLs, go-getter git refs, hosted-repo shorthands, and Helm charts. The
+// hooks render every touched overlay with kustomize inside the controller,
+// so any of them would make the controller fetch an address the agent chose
+// (the LAN included) and hand the response back in the hook output.
+var remoteMarkers = []string{"://", "git::", "github.com/", "gitlab.com/", "bitbucket.org/", "helmCharts:", "helmGlobals:"}
+
+// checkKustomization refuses a kustomization that would fetch anything.
+// Comments are ignored, so a link to the docs is fine.
+func checkKustomization(p, content string) error {
+	for i, line := range strings.Split(content, "\n") {
+		if j := strings.Index(line, "#"); j == 0 || (j > 0 && (line[j-1] == ' ' || line[j-1] == '\t')) {
+			line = line[:j]
+		}
+		for _, m := range remoteMarkers {
+			if strings.Contains(line, m) {
+				return reject("%s line %d: kustomizations may not fetch from the network (%q); vendor the manifests into the repository instead",
+					p, i+1, strings.TrimSpace(m))
+			}
+		}
+	}
+	return nil
+}
+
 // Limits on what the agent may hand over.
 const (
 	maxFiles    = 20

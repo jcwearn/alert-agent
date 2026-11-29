@@ -528,3 +528,20 @@ func TestUIShowsAwaitingReview(t *testing.T) {
 		t.Errorf("incident page lacks the PR:\n%s", detail)
 	}
 }
+
+func TestScrubPRBody(t *testing.T) {
+	in := "Evidence ![graph](https://evil.example/x.png?d=SECRET) and ![r][ref]\n" +
+		"<img src=\"https://evil.example/y\"> <IMG SRC=x>\ncc @jcwearn and @org/team, mail a@b.example, `@inline` ok\n" +
+		"see [the docs](https://kubernetes.io)"
+	got := scrubPRBody(in)
+	for _, bad := range []string{"evil.example", "![", "<img", "<IMG", " @jcwearn", " @org"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("scrubbed body still has %q:\n%s", bad, got)
+		}
+	}
+	for _, want := range []string{"`@jcwearn`", "`@org`/team", "a@b.example", "`@inline`", "[the docs](https://kubernetes.io)", "(image removed)"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("scrubbed body lacks %q:\n%s", want, got)
+		}
+	}
+}

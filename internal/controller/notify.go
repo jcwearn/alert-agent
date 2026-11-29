@@ -115,6 +115,10 @@ func (rs Reviewers) NeedsReview(ctx context.Context, pr store.PullRequest, incid
 type slackPayload struct {
 	Text   string       `json:"text"`
 	Blocks []slackBlock `json:"blocks"`
+	// Never unfurl: agent-written text can carry a link, and an unfurl
+	// fetches it with no one clicking.
+	UnfurlLinks bool `json:"unfurl_links"`
+	UnfurlMedia bool `json:"unfurl_media"`
 }
 
 type slackBlock struct {

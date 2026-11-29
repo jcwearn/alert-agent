@@ -141,6 +141,19 @@ func (s *Server) clusterActionTool(ctx context.Context, run store.Run, req actio
 			"namespace %s is approval-only: a workload action there needs the owner. Call request_approval with the same arguments, or propose_pr for a fix to the cause",
 			req.Namespace))
 	}
+	if actions.IsWorkloadTool(req.Tool) {
+		ok, err := s.inRunNamespace(ctx, run, req.Namespace)
+		if err != nil {
+			slog.Error("loading run namespaces", "run", run.ID, "err", err)
+			return refuse(store.ActionFailed, err.Error())
+		}
+		if !ok {
+			return refuse(store.ActionRejected, fmt.Sprintf(
+				"namespace %s is not the namespace of an incident in this run: an autonomous action may only touch the incident's own workloads. "+
+					"If the cause really is there, call request_approval with the same arguments and explain why",
+				req.Namespace))
+		}
+	}
 	dry, err := s.actions.Actor.Do(ctx, req, actions.Options{DryRun: true, IncidentID: run.IncidentID})
 	if err != nil {
 		return refuse(actionErrStatus(err), actionErrText(err, run.ID))
@@ -195,6 +208,30 @@ func actionErrText(err error, runID int64) string {
 	}
 	slog.Error("cluster action failed", "run", runID, "err", err)
 	return "the API call failed (its error is logged)"
+}
+
+// inRunNamespace reports whether ns is the namespace of an incident this run
+// covers. An alert's labels can name anything, so an autonomous workload
+// action is held to the incidents' own namespaces; anywhere else needs a
+// human.
+func (s *Server) inRunNamespace(ctx context.Context, run store.Run, ns string) (bool, error) {
+	if ns == "" {
+		return false, nil
+	}
+	ids, err := s.store.RunIncidents(ctx, run.ID)
+	if err != nil {
+		return false, err
+	}
+	for _, id := range append(ids, run.IncidentID) {
+		in, _, err := s.store.GetIncident(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		if in.Namespace == ns {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // addApprovalTool serves request_approval.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -187,7 +188,7 @@ func (s *Server) prBody(in store.Incident, run store.Run, c *proposal.Commit, ag
 		where += " in " + in.Namespace
 	}
 	fmt.Fprintf(&b, "> [!NOTE]\n> Proposed by the alert agent for incident #%d (%s). The agent cannot merge; review it like any other PR.\n\n", in.ID, where)
-	b.WriteString(strings.TrimSpace(agentBody))
+	b.WriteString(scrubPRBody(strings.TrimSpace(agentBody)))
 	b.WriteString("\n\n## Validation (by the controller)\n\n")
 	fmt.Fprintf(&b, "- Applied to `main` at %s\n", c.BaseSHA)
 	b.WriteString("- Paths: only `apps/` and `infrastructure/`; no encrypted secrets, nothing under `apps/alert-agent/`\n")
@@ -202,6 +203,24 @@ func (s *Server) prBody(in store.Incident, run store.Run, c *proposal.Commit, ag
 	}
 	fmt.Fprintf(&b, "\n<!-- alert-agent incident=%d run=%d session=%s -->\n", in.ID, run.ID, run.SessionID)
 	return b.String()
+}
+
+var (
+	mdImage    = regexp.MustCompile(`!\[[^\]]*\](\([^)]*\)|\[[^\]]*\])`)
+	htmlMedia  = regexp.MustCompile(`(?i)<\s*/?\s*(img|picture|source|video|audio|iframe|object|embed|svg)\b[^>]*>`)
+	ghMention  = regexp.MustCompile("(^|[^A-Za-z0-9_`/.@-])@([A-Za-z0-9][A-Za-z0-9-]{0,38})")
+	imageNote  = "(image removed)"
+	mentionFmt = "${1}`@${2}`"
+)
+
+// scrubPRBody takes out of the agent's PR description what would act the
+// moment GitHub renders it: images (GitHub's camo proxy fetches them, so a
+// URL could carry data out) and @mentions (which notify people). Links stay;
+// they need a click.
+func scrubPRBody(s string) string {
+	s = mdImage.ReplaceAllString(s, imageNote)
+	s = htmlMedia.ReplaceAllString(s, "")
+	return ghMention.ReplaceAllString(s, mentionFmt)
 }
 
 // Poll intervals for open PRs.
