@@ -96,7 +96,7 @@ func TestOtherFailureIsNotABlock(t *testing.T) {
 	if fs.block != nil || len(fs.deferred) != 0 {
 		t.Errorf("block = %+v deferred = %v", fs.block, fs.deferred)
 	}
-	_, metrics := do(t, s.UIHandler(), http.MethodGet, "/metrics", "")
+	_, metrics := do(t, s.MetricsHandler(), http.MethodGet, "/metrics", "")
 	for _, want := range []string{
 		`alert_agent_run_failures_total{reason="other"} 1`,
 		`alert_agent_run_failures_total{reason="auth"} 0`,
@@ -131,14 +131,14 @@ func TestWatchTokenDate(t *testing.T) {
 	defer cancel()
 	created, _ := ParseTokenDate("2026-11-24")
 	s.WatchTokenDate(ctx, func(context.Context) (time.Time, error) { return created, nil }, time.Hour)
-	_, metrics := do(t, s.UIHandler(), http.MethodGet, "/metrics", "")
+	_, metrics := do(t, s.MetricsHandler(), http.MethodGet, "/metrics", "")
 	if !strings.Contains(metrics, "alert_agent_claude_token_created_timestamp_seconds 1.7954784e+09") {
 		t.Errorf("token gauge wrong:\n%s", grepLines(metrics, "token_created"))
 	}
 
 	s2 := New(runnerFixture(), Options{}, nil, nil)
 	s2.WatchTokenDate(ctx, func(context.Context) (time.Time, error) { return time.Time{}, errors.New("no annotation") }, time.Hour)
-	_, metrics = do(t, s2.UIHandler(), http.MethodGet, "/metrics", "")
+	_, metrics = do(t, s2.MetricsHandler(), http.MethodGet, "/metrics", "")
 	if !strings.Contains(metrics, "alert_agent_claude_token_created_timestamp_seconds 0") {
 		t.Errorf("unknown date should read 0:\n%s", grepLines(metrics, "token_created"))
 	}

@@ -16,7 +16,7 @@ build: generate ## Build the binary into bin/
 
 .PHONY: run
 run: generate ## Run the controller locally on :8080
-	go run ./cmd/alert-agent controller
+	UI_INSECURE_NO_AUTH=true go run ./cmd/alert-agent controller
 
 .PHONY: test
 test: generate ## Run the tests with the race detector

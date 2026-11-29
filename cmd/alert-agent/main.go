@@ -93,16 +93,23 @@ func runController(ctx context.Context) error {
 		ChatMaxPerThreadHour: envInt("CHAT_MAX_PER_THREAD_HOUR", envInt("CHAT_MAX_PER_PR_HOUR", 4)),
 		RunbookURL:           os.Getenv("RUNBOOK_URL"),
 	}
+	if err := uiAuthFromEnv(&opts); err != nil {
+		return err
+	}
+	if opts.WebhookToken, err = webhookToken(); err != nil {
+		return err
+	}
 
 	var notifier controller.Notifier
 	if hook := os.Getenv("SLACK_WEBHOOK_URL"); hook != "" {
 		notifier = &controller.SlackNotifier{WebhookURL: hook, PublicURL: opts.PublicURL}
 	}
 
-	addrs := []string{envOr("LISTEN_ADDR", ":8080"), envOr("WEBHOOK_LISTEN_ADDR", ":8081"), envOr("RUNNER_LISTEN_ADDR", ":8082")}
+	addrs := []string{envOr("LISTEN_ADDR", ":8080"), envOr("WEBHOOK_LISTEN_ADDR", ":8081"), envOr("RUNNER_LISTEN_ADDR", ":8082"),
+		envOr("METRICS_LISTEN_ADDR", ":8083")}
 	if !opts.AgentEnabled {
 		slog.Info("agent disabled: incidents are recorded, no runs are started")
-		return controller.New(st, opts, nil, notifier).Run(ctx, addrs[0], addrs[1], addrs[2])
+		return controller.New(st, opts, nil, notifier).Run(ctx, addrs[0], addrs[1], addrs[2], addrs[3])
 	}
 
 	app, err := githubApp()
@@ -139,7 +146,53 @@ func runController(ctx context.Context) error {
 			"max_per_hour", a.Guardrails.MaxPerHour, "approval_ttl", a.ApprovalTTL, "notifiers", len(a.Notify))
 	}
 	go d.Run(ctx)
-	return srv.Run(ctx, addrs[0], addrs[1], addrs[2])
+	return srv.Run(ctx, addrs[0], addrs[1], addrs[2], addrs[3])
+}
+
+// uiAuthFromEnv configures UI authentication. It fails closed: without
+// UI_AUTH_HEADER and UI_ALLOWED_USERS the controller refuses to start,
+// unless UI_INSECURE_NO_AUTH=true says the UI may be open (local
+// development only).
+func uiAuthFromEnv(opts *controller.Options) error {
+	opts.UIAuthHeader = strings.TrimSpace(os.Getenv("UI_AUTH_HEADER"))
+	for _, v := range strings.Split(os.Getenv("UI_ALLOWED_USERS"), ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			opts.UIAllowedUsers = append(opts.UIAllowedUsers, v)
+		}
+	}
+	switch {
+	case opts.UIAuthHeader != "" && len(opts.UIAllowedUsers) > 0:
+		slog.Info("ui authentication on", "header", opts.UIAuthHeader, "users", len(opts.UIAllowedUsers))
+		return nil
+	case opts.UIAuthHeader != "":
+		return errors.New("UI_AUTH_HEADER is set but UI_ALLOWED_USERS is empty: nobody could use the UI")
+	case os.Getenv("UI_INSECURE_NO_AUTH") == "true":
+		slog.Warn("UI_INSECURE_NO_AUTH=true: anyone who can reach the UI can approve cluster actions and drive the agent")
+		return nil
+	default:
+		return errors.New("set UI_AUTH_HEADER and UI_ALLOWED_USERS (the header your authenticating proxy sets), " +
+			"or UI_INSECURE_NO_AUTH=true for local development")
+	}
+}
+
+// webhookToken reads the bearer token Alertmanager must send, from
+// WEBHOOK_TOKEN_FILE. Unset leaves the webhook open to anything the
+// NetworkPolicy admits.
+func webhookToken() (string, error) {
+	path := os.Getenv("WEBHOOK_TOKEN_FILE")
+	if path == "" {
+		slog.Warn("WEBHOOK_TOKEN_FILE unset: the webhook accepts any delivery the NetworkPolicy admits")
+		return "", nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("webhook token: %w", err)
+	}
+	token := strings.TrimSpace(string(b))
+	if token == "" {
+		return "", fmt.Errorf("webhook token file %s is empty", path)
+	}
+	return token, nil
 }
 
 // newActions sets up Phase 5. The actor clients impersonate the actor
