@@ -18,8 +18,10 @@ var reviewPR = store.PullRequest{Number: 1149, URL: "https://github.com/o/r/pull
 
 func TestSlackReviewNotice(t *testing.T) {
 	var got slackPayload
+	var raw string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
+		raw = string(b)
 		if err := json.Unmarshal(b, &got); err != nil {
 			t.Error(err)
 		}
@@ -29,6 +31,9 @@ func TestSlackReviewNotice(t *testing.T) {
 	n := &SlackNotifier{WebhookURL: srv.URL}
 	if err := n.NeedsReview(t.Context(), reviewPR, "https://medic.example/incidents/16"); err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(raw, `"unfurl_links":false`) || !strings.Contains(raw, `"unfurl_media":false`) {
+		t.Errorf("Slack may unfurl agent-written links: %s", raw)
 	}
 	if got.Text != "Review PR #1149: fix(x): <raise> limit" {
 		t.Errorf("preview = %q", got.Text)

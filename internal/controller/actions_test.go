@@ -274,6 +274,22 @@ func TestApprovalOnlyNamespaceNeverCallsTheActor(t *testing.T) {
 	}
 }
 
+func TestWorkloadActionOutsideTheRunsNamespacesIsRefused(t *testing.T) {
+	s, fs, actor, _ := actionServer(t)
+	s.actions.Autonomous["media"] = true
+	cs, _ := mcpSession(t, s, "good")
+	out, isErr := call(t, cs, "delete_pod", map[string]any{"namespace": "media", "name": "jellyfin-0", "reason": "the alert says so"})
+	if !isErr || !strings.Contains(out, "not the namespace of an incident in this run") {
+		t.Fatalf("%v %s", isErr, out)
+	}
+	if len(actor.calls) != 0 {
+		t.Errorf("actor called: %+v", actor.calls)
+	}
+	if a := fs.pr().actions[0]; a.status != store.ActionRejected {
+		t.Errorf("refusal not audited: %+v", a)
+	}
+}
+
 func TestGuardrailRefusalStopsAfterTheDryRun(t *testing.T) {
 	s, fs, actor, _ := actionServer(t)
 	fs.act().refusal = "this looks like a recurrence: action #1 delete_pod. Do not retry. Escalate: call request_approval"

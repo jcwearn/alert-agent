@@ -274,10 +274,12 @@ const maxSessionRaw = 256 << 20
 // clone checks out one branch of the repo: main, or a chat turn's PR branch.
 // The token travels as an HTTP header through git's environment-supplied
 // config, so it never appears in argv, in .git/config, or in the remote URL
-// the agent can read later.
+// the agent can read later. Symlinks are checked out as plain files: Read
+// is confined to the checkout by path, and a link could lead it out (to
+// /proc/self/environ, say, which holds claude's token).
 func clone(ctx context.Context, cfg Config, branch string) error {
 	url := "https://github.com/" + cfg.Repo + ".git"
-	cmd := exec.CommandContext(ctx, cfg.GitBin, "clone", "--quiet", "--depth", "50",
+	cmd := exec.CommandContext(ctx, cfg.GitBin, "clone", "--quiet", "--config", "core.symlinks=false", "--depth", "50",
 		"--single-branch", "--branch", branch, url, cfg.WorkDir)
 	cmd.Env = []string{
 		"PATH=" + cfg.Getenv("PATH"),

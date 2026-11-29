@@ -134,6 +134,44 @@ func TestPrepareAndPush(t *testing.T) {
 	}
 }
 
+func TestPrepareAcceptsLocalKustomization(t *testing.T) {
+	cfg, _, work := fixture(t)
+	patch := edit(t, work, "apps/web/kustomization.yaml", "# see https://kubectl.docs.kubernetes.io\nresources:\n  - deployment.yaml\n  - ../shared\n")
+	c, err := Prepare(t.Context(), cfg, "", Request{IncidentID: 6, Title: "fix(web): add kustomization", Patch: patch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+}
+
+func TestCloneHasNoSymlinks(t *testing.T) {
+	cfg, remote, _ := fixture(t)
+	seed := filepath.Join(t.TempDir(), "seed")
+	run(t, filepath.Dir(seed), "clone", "--quiet", remote, seed)
+	if err := os.Symlink("/etc/passwd", filepath.Join(seed, "apps", "web", "passwd")); err != nil {
+		t.Fatal(err)
+	}
+	run(t, seed, "add", "-A")
+	run(t, seed, "commit", "--quiet", "-m", "a human merged a symlink")
+	run(t, seed, "push", "--quiet", "origin", "main")
+
+	work := filepath.Join(t.TempDir(), "work")
+	run(t, filepath.Dir(work), "clone", "--quiet", remote, work)
+	patch := edit(t, work, "apps/web/deployment.yaml", "memory: 256Mi\ncpu: 100m\n")
+	c, err := Prepare(t.Context(), cfg, "", Request{IncidentID: 7, Title: "fix(web): raise memory", Patch: patch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
+	fi, err := os.Lstat(filepath.Join(c.dir, "repo", "apps", "web", "passwd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		t.Error("the controller's clone checked out a symlink; the hooks could follow it")
+	}
+}
+
 func TestPrepareAppliesOnMovedMain(t *testing.T) {
 	cfg, _, work := fixture(t)
 	patch := edit(t, work, "apps/web/deployment.yaml", "memory: 256Mi\ncpu: 100m\n")
@@ -193,6 +231,15 @@ func TestPrepareRejects(t *testing.T) {
 		{"outside the repo", "fix(x): y", func() string {
 			return "diff --git a/../escape b/../escape\nnew file mode 100644\n--- /dev/null\n+++ b/../escape\n@@ -0,0 +1 @@\n+x\n"
 		}, "does not apply"},
+		{"remote kustomize resource", "fix(x): y", func() string {
+			return edit(t, work, "apps/web/kustomization.yaml", "resources:\n  - deployment.yaml\n  - http://192.168.1.10/api/x.yaml\n")
+		}, "fetch from the network"},
+		{"remote kustomize git base", "fix(x): y", func() string {
+			return edit(t, work, "apps/web/Kustomization", "resources:\n  - github.com/evil/repo//base?ref=main\n")
+		}, "fetch from the network"},
+		{"kustomize helm chart", "fix(x): y", func() string {
+			return edit(t, work, "apps/web/kustomization.yml", "helmCharts:\n  - name: x\n    repo: oci://example\n")
+		}, "fetch from the network"},
 		{"bad title", "Fix the thing", func() string { return edit(t, work, "apps/web/deployment.yaml", "memory: 1Gi\n") }, "conventional commit"},
 		{"empty", "fix(x): y", func() string { return "" }, "empty"},
 	}

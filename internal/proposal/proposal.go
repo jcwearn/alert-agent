@@ -124,7 +124,7 @@ func Prepare(ctx context.Context, cfg Config, token string, req Request) (*Commi
 
 func (c *Commit) prepare(ctx context.Context, req Request) error {
 	repoDir := filepath.Join(c.dir, "repo")
-	if _, err := c.git(ctx, c.dir, "clone", "--quiet", "--depth", "50", "--single-branch", "--branch", "main",
+	if _, err := c.git(ctx, c.dir, "clone", "--quiet", "--config", "core.symlinks=false", "--depth", "50", "--single-branch", "--branch", "main",
 		"--no-tags", c.remote(), repoDir); err != nil {
 		return fmt.Errorf("clone: %w", err)
 	}
@@ -176,7 +176,7 @@ func PrepareUpdate(ctx context.Context, cfg Config, token string, req UpdateRequ
 
 func (c *Commit) prepareUpdate(ctx context.Context, req UpdateRequest) error {
 	repoDir := filepath.Join(c.dir, "repo")
-	if _, err := c.git(ctx, c.dir, "clone", "--quiet", "--depth", "50", "--single-branch", "--branch", c.Branch,
+	if _, err := c.git(ctx, c.dir, "clone", "--quiet", "--config", "core.symlinks=false", "--depth", "50", "--single-branch", "--branch", c.Branch,
 		"--no-tags", c.remote(), repoDir); err != nil {
 		return fmt.Errorf("clone %s: %w", c.Branch, err)
 	}
@@ -256,6 +256,18 @@ func (c *Commit) applyAndCommit(ctx context.Context, repoDir, title, patch strin
 			if strings.HasPrefix(line, "-\t-\t") {
 				return reject("binary changes are not allowed: %s", strings.TrimPrefix(line, "-\t-\t"))
 			}
+		}
+	}
+	for _, ch := range changes {
+		if ch.Status == "D" || !isKustomization(ch.Path) {
+			continue
+		}
+		content, err := c.git(ctx, repoDir, "show", ":"+ch.Path)
+		if err != nil {
+			return err
+		}
+		if err := checkKustomization(ch.Path, content); err != nil {
+			return err
 		}
 	}
 	for _, ch := range changes {
