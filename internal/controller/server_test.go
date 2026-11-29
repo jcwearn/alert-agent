@@ -322,3 +322,104 @@ func TestIncidentPages(t *testing.T) {
 		}
 	}
 }
+
+// doWith is do with request headers.
+func doWith(t *testing.T, h http.Handler, method, path, body string, header map[string]string) (int, http.Header) {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	req, err := http.NewRequestWithContext(t.Context(), method, srv.URL+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range header {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	return resp.StatusCode, resp.Header
+}
+
+func TestWebhookRequiresTokenWhenSet(t *testing.T) {
+	fs := &fakeStore{result: store.RecordResult{IncidentID: 7, Created: true}}
+	s := New(fs, Options{WebhookToken: "s3cret"}, nil, nil)
+	for _, auth := range []string{"", "Bearer wrong", "s3cret", "Basic s3cret"} {
+		if status, _ := doWith(t, s.WebhookHandler(), http.MethodPost, "/webhook/alertmanager", validPayload,
+			map[string]string{"Authorization": auth}); status != http.StatusUnauthorized {
+			t.Errorf("Authorization %q: status %d", auth, status)
+		}
+	}
+	if len(fs.recorded) != 0 {
+		t.Fatal("an unauthenticated delivery reached the store")
+	}
+	if status, _ := doWith(t, s.WebhookHandler(), http.MethodPost, "/webhook/alertmanager", validPayload,
+		map[string]string{"Authorization": "Bearer s3cret"}); status != http.StatusNoContent {
+		t.Fatalf("good token: status %d", status)
+	}
+	if got := counter(t, s, "alert_agent_webhooks_total", "unauthorized"); got != 4 {
+		t.Errorf("unauthorized counter = %v", got)
+	}
+}
+
+func TestUIAuthAdmitsOnlyAllowlistedUsers(t *testing.T) {
+	s, _, _, _ := actionServer(t)
+	s.opts.UIAuthHeader, s.opts.UIAllowedUsers = "X-Auth-Email", []string{"owner@example.com"}
+	h := s.UIHandler()
+	cases := []struct {
+		method, path string
+		header       map[string]string
+		want         int
+	}{
+		{http.MethodGet, "/", nil, http.StatusForbidden},
+		{http.MethodGet, "/", map[string]string{"X-Auth-Email": "intruder@example.com"}, http.StatusForbidden},
+		{http.MethodPost, "/actions/pause", nil, http.StatusForbidden},
+		{http.MethodPost, "/approvals/1/approve", map[string]string{"X-Auth-Email": " "}, http.StatusForbidden},
+		{http.MethodGet, "/api/chat/threads", map[string]string{"X-Auth-Email": "nobody"}, http.StatusForbidden},
+		{http.MethodGet, "/", map[string]string{"X-Auth-Email": "Owner@Example.com"}, http.StatusOK},
+		{http.MethodGet, "/healthz", nil, http.StatusOK},
+		{http.MethodGet, "/readyz", nil, http.StatusOK},
+	}
+	for _, c := range cases {
+		if status, _ := doWith(t, h, c.method, c.path, "", c.header); status != c.want {
+			t.Errorf("%s %s %v: status %d, want %d", c.method, c.path, c.header, status, c.want)
+		}
+	}
+	if s.store.(*fakeStore).act().paused {
+		t.Error("an unauthenticated request flipped the pause switch")
+	}
+}
+
+func TestUIAuthOffWithoutHeaderName(t *testing.T) {
+	s := New(&fakeStore{}, Options{}, nil, nil)
+	if status, _ := doWith(t, s.UIHandler(), http.MethodGet, "/", "", nil); status != http.StatusOK {
+		t.Fatalf("status %d", status)
+	}
+}
+
+func TestUISecurityHeaders(t *testing.T) {
+	s := New(&fakeStore{}, Options{}, nil, nil)
+	for _, path := range []string{"/", "/healthz", "/static/chat.js"} {
+		_, h := doWith(t, s.UIHandler(), http.MethodGet, path, "", nil)
+		csp := h.Get("Content-Security-Policy")
+		if !strings.Contains(csp, "img-src 'self' data:") || !strings.Contains(csp, "script-src 'self'") || !strings.Contains(csp, "frame-ancestors 'none'") {
+			t.Errorf("%s: CSP = %q", path, csp)
+		}
+		if h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Referrer-Policy") != "no-referrer" {
+			t.Errorf("%s: headers = %v", path, h)
+		}
+	}
+}
+
+func TestMetricsOnlyOnMetricsPort(t *testing.T) {
+	s := New(&fakeStore{}, Options{}, nil, nil)
+	if status, _ := do(t, s.UIHandler(), http.MethodGet, "/metrics", ""); status == http.StatusOK {
+		t.Error("/metrics is still served on the UI port")
+	}
+	if status, body := do(t, s.MetricsHandler(), http.MethodGet, "/metrics", ""); status != http.StatusOK || !strings.Contains(body, "alert_agent_") {
+		t.Errorf("metrics port: %d", status)
+	}
+}

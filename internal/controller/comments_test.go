@@ -286,7 +286,7 @@ func TestIgnoredCommentCountedOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, metrics := do(t, s.UIHandler(), http.MethodGet, "/metrics", "")
+	_, metrics := do(t, s.MetricsHandler(), http.MethodGet, "/metrics", "")
 	if !strings.Contains(metrics, `alert_agent_pr_comments_total{outcome="ignored"} 1`+"\n") {
 		t.Errorf("ignored not counted once after three passes:\n%s", grepLines(metrics, "pr_comments"))
 	}

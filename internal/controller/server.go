@@ -6,11 +6,13 @@ package controller
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -125,6 +127,14 @@ type Options struct {
 	ListPageSize int
 	// RunbookURL is linked from notices that need a person to act.
 	RunbookURL string
+	// UIAuthHeader names the header the authenticating proxy in front of
+	// the UI sets to the signed-in user (e.g. X-Auth-Email). Empty turns UI
+	// authentication off, which only local development should do.
+	UIAuthHeader string
+	// UIAllowedUsers are the users the UI admits, matched case-insensitively.
+	UIAllowedUsers []string
+	// WebhookToken, when set, is the bearer token Alertmanager must send.
+	WebhookToken string
 }
 
 // Waker is told when there may be work for the dispatcher.
@@ -175,7 +185,6 @@ func (s *Server) UIHandler() http.Handler {
 		_, _ = io.WriteString(w, "ok\n")
 	})
 	mux.HandleFunc("GET /readyz", s.readyz)
-	mux.Handle("GET /metrics", promhttp.HandlerFor(s.metrics.registry, promhttp.HandlerOpts{}))
 	mux.HandleFunc("GET /{$}", s.incidentList)
 	mux.HandleFunc("GET /incidents/{id}", s.incidentDetail)
 	mux.HandleFunc("GET /runs/{id}", s.runDetail)
@@ -194,9 +203,62 @@ func (s *Server) UIHandler() http.Handler {
 	mux.HandleFunc("POST /api/chat/threads", s.apiCreateThread)
 	mux.HandleFunc("GET /api/chat/threads/{id}", s.apiThread)
 	mux.HandleFunc("POST /api/chat/threads/{id}/messages", s.apiPostMessage)
-	// The UI has no login (it is tailnet-only), so a form post from another
-	// site in the same browser must not be able to merge incidents.
-	return http.NewCrossOriginProtection().Handler(mux)
+	// Sign-in happens at the proxy, so the browser carries the session: a
+	// form post from another site in the same browser must not be able to
+	// merge incidents.
+	return securityHeaders(s.uiAuth(http.NewCrossOriginProtection().Handler(mux)))
+}
+
+// MetricsHandler serves /metrics on a port of its own, so the UI port can
+// admit the authenticating proxy and nothing else.
+func (s *Server) MetricsHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", promhttp.HandlerFor(s.metrics.registry, promhttp.HandlerOpts{}))
+	return mux
+}
+
+// contentSecurityPolicy keeps every page to this origin. The agent's
+// Markdown is rendered without raw HTML, but an image in it would still load
+// from wherever its URL points, with data in the URL, the moment the page
+// opened. Styles may be inline: the layout carries its own <style>.
+const contentSecurityPolicy = "default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+	"connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", contentSecurityPolicy)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// uiAuth admits only allowlisted users, as named by the proxy's header. The
+// NetworkPolicy lets only the proxy reach this port, and the proxy
+// overwrites the header, so a client cannot supply its own. Health checks
+// come from the kubelet, not through the proxy, and stay open. Every change
+// is logged with who made it.
+func (s *Server) uiAuth(next http.Handler) http.Handler {
+	if s.opts.UIAuthHeader == "" {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		user := strings.TrimSpace(r.Header.Get(s.opts.UIAuthHeader))
+		if user == "" || !slices.ContainsFunc(s.opts.UIAllowedUsers, func(u string) bool { return strings.EqualFold(u, user) }) {
+			slog.Warn("ui request refused", "user", user, "method", r.Method, "path", r.URL.Path)
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			slog.Info("ui change", "user", user, "method", r.Method, "path", r.URL.Path)
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // WebhookHandler serves the Alertmanager receiver. It is a separate port so
@@ -220,6 +282,15 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) alertmanagerWebhook(w http.ResponseWriter, r *http.Request) {
+	if s.opts.WebhookToken != "" {
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || subtle.ConstantTimeCompare([]byte(token), []byte(s.opts.WebhookToken)) != 1 {
+			s.metrics.webhooks.WithLabelValues("unauthorized").Inc()
+			slog.Warn("rejected webhook: bad or missing bearer token", "remote", r.RemoteAddr)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWebhookBody))
 	if err != nil {
 		s.metrics.webhooks.WithLabelValues("bad_request").Inc()
@@ -438,13 +509,22 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, c templ.Componen
 	}
 }
 
-// Run serves all three handlers until ctx is cancelled, then drains
+// Run serves all four handlers until ctx is cancelled, then drains
 // in-flight requests for up to ten seconds.
-func (s *Server) Run(ctx context.Context, uiAddr, webhookAddr, runnerAddr string) error {
+//
+// Reads are bounded so a slow client cannot hold a connection open
+// indefinitely; the runner port's limit allows for a 32 MB event batch.
+// There is no write timeout: the UI streams run transcripts.
+func (s *Server) Run(ctx context.Context, uiAddr, webhookAddr, runnerAddr, metricsAddr string) error {
+	server := func(addr string, h http.Handler, read time.Duration) *http.Server {
+		return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: read,
+			IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
+	}
 	servers := []*http.Server{
-		{Addr: uiAddr, Handler: s.UIHandler(), ReadHeaderTimeout: 10 * time.Second},
-		{Addr: webhookAddr, Handler: s.WebhookHandler(), ReadHeaderTimeout: 10 * time.Second},
-		{Addr: runnerAddr, Handler: s.RunnerHandler(), ReadHeaderTimeout: 10 * time.Second},
+		server(uiAddr, s.UIHandler(), 30*time.Second),
+		server(webhookAddr, s.WebhookHandler(), 30*time.Second),
+		server(runnerAddr, s.RunnerHandler(), 2*time.Minute),
+		server(metricsAddr, s.MetricsHandler(), 30*time.Second),
 	}
 
 	if s.actions != nil {

@@ -1,11 +1,15 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/jcwearn/alert-agent/internal/controller"
 )
 
 func TestRunnerImageFromOwnPod(t *testing.T) {
@@ -31,5 +35,56 @@ func TestRunnerImageFromOwnPod(t *testing.T) {
 	t.Setenv("POD_NAME", "")
 	if _, err := runnerImage(kube, "alert-agent"); err == nil {
 		t.Error("no RUNNER_IMAGE and no POD_NAME should fail")
+	}
+}
+
+func TestUIAuthFailsClosed(t *testing.T) {
+	cases := []struct {
+		header, users, insecure string
+		ok                      bool
+	}{
+		{"", "", "", false},
+		{"X-Auth-Email", "", "", false},
+		{"", "", "true", true},
+		{"", "", "yes", false},
+		{"X-Auth-Email", "a@example.com, b@example.com", "", true},
+	}
+	for _, c := range cases {
+		t.Setenv("UI_AUTH_HEADER", c.header)
+		t.Setenv("UI_ALLOWED_USERS", c.users)
+		t.Setenv("UI_INSECURE_NO_AUTH", c.insecure)
+		var opts controller.Options
+		err := uiAuthFromEnv(&opts)
+		if (err == nil) != c.ok {
+			t.Errorf("%+v: err = %v", c, err)
+		}
+		if c.ok && c.users != "" && len(opts.UIAllowedUsers) != 2 {
+			t.Errorf("users = %q", opts.UIAllowedUsers)
+		}
+	}
+}
+
+func TestWebhookToken(t *testing.T) {
+	t.Setenv("WEBHOOK_TOKEN_FILE", "")
+	if tok, err := webhookToken(); err != nil || tok != "" {
+		t.Errorf("unset: %q %v", tok, err)
+	}
+	p := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(p, []byte("s3cret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WEBHOOK_TOKEN_FILE", p)
+	if tok, err := webhookToken(); err != nil || tok != "s3cret" {
+		t.Errorf("file: %q %v", tok, err)
+	}
+	if err := os.WriteFile(p, []byte("\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := webhookToken(); err == nil {
+		t.Error("an empty token file was accepted")
+	}
+	t.Setenv("WEBHOOK_TOKEN_FILE", filepath.Join(t.TempDir(), "missing"))
+	if _, err := webhookToken(); err == nil {
+		t.Error("a missing token file was accepted")
 	}
 }
