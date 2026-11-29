@@ -38,27 +38,29 @@ func TestRunnerImageFromOwnPod(t *testing.T) {
 	}
 }
 
+// Missing UI auth config locks the UI rather than stopping the controller,
+// so a bare image bump never takes triage down with it.
 func TestUIAuthFailsClosed(t *testing.T) {
 	cases := []struct {
 		header, users, insecure string
-		ok                      bool
+		locked                  bool
 	}{
-		{"", "", "", false},
-		{"X-Auth-Email", "", "", false},
-		{"", "", "true", true},
-		{"", "", "yes", false},
-		{"X-Auth-Email", "a@example.com, b@example.com", "", true},
+		{"", "", "", true},
+		{"X-Auth-Email", "", "", true},
+		{"", "", "true", false},
+		{"", "", "yes", true},
+		{"X-Auth-Email", "a@example.com, b@example.com", "", false},
 	}
 	for _, c := range cases {
 		t.Setenv("UI_AUTH_HEADER", c.header)
 		t.Setenv("UI_ALLOWED_USERS", c.users)
 		t.Setenv("UI_INSECURE_NO_AUTH", c.insecure)
 		var opts controller.Options
-		err := uiAuthFromEnv(&opts)
-		if (err == nil) != c.ok {
-			t.Errorf("%+v: err = %v", c, err)
+		uiAuthFromEnv(&opts)
+		if opts.UILocked != c.locked {
+			t.Errorf("%+v: locked = %v", c, opts.UILocked)
 		}
-		if c.ok && c.users != "" && len(opts.UIAllowedUsers) != 2 {
+		if c.users != "" && len(opts.UIAllowedUsers) != 2 {
 			t.Errorf("users = %q", opts.UIAllowedUsers)
 		}
 	}
