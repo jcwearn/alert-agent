@@ -70,8 +70,8 @@ type Context struct {
 	OpenPRs []OpenPR `json:"open_prs,omitempty"`
 
 	// Actions says the controller serves the cluster actions (delete_pod,
-	// rollout_restart, rerun_cronjob, flux_reconcile) and request_approval:
-	// an alert run with Phase 5 on.
+	// rollout_restart, rerun_cronjob, delete_job, flux_reconcile) and
+	// request_approval: an alert run with Phase 5 on.
 	Actions bool `json:"actions"`
 	// RequestApproval says the controller serves request_approval alone: a
 	// chat turn on an incident.

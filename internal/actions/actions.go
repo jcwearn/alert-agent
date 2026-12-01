@@ -1,6 +1,6 @@
 // Package actions makes the agent's Tier-A changes to the cluster: delete a
-// pod a controller will replace, restart a rollout, re-run a CronJob, ask
-// Flux to reconcile. It runs as the actor ServiceAccount (the controller
+// pod a controller will replace, restart a rollout, re-run a CronJob, delete
+// a CronJob's finished Job, ask Flux to reconcile. It runs as the actor ServiceAccount (the controller
 // impersonates it), so RBAC decides where it may act and the cluster's
 // admission policy decides what it may change. This package adds the rules
 // neither can express, and describes every call exactly for the audit trail.
@@ -33,11 +33,12 @@ const (
 	DeletePod      = "delete_pod"
 	RolloutRestart = "rollout_restart"
 	RerunCronJob   = "rerun_cronjob"
+	DeleteJob      = "delete_job"
 	FluxReconcile  = "flux_reconcile"
 )
 
 // Tools lists them in the order they are described to the agent.
-var Tools = []string{DeletePod, RolloutRestart, RerunCronJob, FluxReconcile}
+var Tools = []string{DeletePod, RolloutRestart, RerunCronJob, DeleteJob, FluxReconcile}
 
 // IsTool reports whether name is a Tier-A tool.
 func IsTool(name string) bool { return slices.Contains(Tools, name) }
@@ -182,6 +183,8 @@ func (e *Executor) Do(ctx context.Context, req Request, opts Options) (Result, e
 		return e.rolloutRestart(ctx, req, opts)
 	case RerunCronJob:
 		return e.rerunCronJob(ctx, req, opts)
+	case DeleteJob:
+		return e.deleteJob(ctx, req, opts)
 	default:
 		return e.fluxReconcile(ctx, req, opts)
 	}
@@ -356,6 +359,40 @@ func (e *Executor) rerunCronJob(ctx context.Context, req Request, opts Options) 
 	}
 	return Result{Target: obj, Object: Object{Kind: "Job", Namespace: req.Namespace, Name: name},
 		Call: fmt.Sprintf("CREATE jobs.batch %s/%s from %s (owner uid=%s)%s: created", req.Namespace, name, obj, cj.UID, e.suffix(opts))}, nil
+}
+
+func (e *Executor) deleteJob(ctx context.Context, req Request, opts Options) (Result, error) {
+	obj := Object{Kind: "Job", Namespace: req.Namespace, Name: req.Name}
+	jobs := e.Core.BatchV1().Jobs(req.Namespace)
+	job, err := jobs.Get(ctx, req.Name, metav1.GetOptions{})
+	if err != nil {
+		return Result{}, apiError(err, "read", obj)
+	}
+	owner := metav1.GetControllerOf(job)
+	if owner == nil {
+		return Result{}, refuse("%s has no controller: no CronJob owns it, so deleting it would lose it for good", obj)
+	}
+	if owner.Kind != "CronJob" {
+		return Result{}, refuse("%s is owned by %s %s, not a CronJob; delete_job only takes a CronJob's Jobs", obj, owner.Kind, owner.Name)
+	}
+	if job.Status.Active > 0 {
+		return Result{}, refuse("%s is still running; deleting it would kill the run", obj)
+	}
+	target := Object{Kind: "CronJob", Namespace: req.Namespace, Name: owner.Name}
+
+	uid := job.UID
+	// Background, so the garbage collector removes the Job's pods too.
+	background := metav1.DeletePropagationBackground
+	err = jobs.Delete(ctx, req.Name, metav1.DeleteOptions{
+		Preconditions:     &metav1.Preconditions{UID: &uid},
+		PropagationPolicy: &background,
+		DryRun:            dryRun(opts),
+	})
+	if err != nil {
+		return Result{}, apiError(err, "delete", obj)
+	}
+	return Result{Target: target, Object: obj, Call: fmt.Sprintf("DELETE jobs.batch %s/%s uid=%s%s: deleted; owner %s",
+		req.Namespace, req.Name, uid, e.suffix(opts), target)}, nil
 }
 
 func (e *Executor) fluxReconcile(ctx context.Context, req Request, opts Options) (Result, error) {

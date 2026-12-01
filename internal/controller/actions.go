@@ -59,7 +59,7 @@ type ActionInput struct {
 
 // ApprovalInput is what the agent passes to request_approval.
 type ApprovalInput struct {
-	Action    string `json:"action" jsonschema:"delete_pod, rollout_restart, rerun_cronjob or flux_reconcile"`
+	Action    string `json:"action" jsonschema:"delete_pod, rollout_restart, rerun_cronjob, delete_job or flux_reconcile"`
 	Kind      string `json:"kind,omitempty" jsonschema:"as for the action"`
 	Namespace string `json:"namespace" jsonschema:"the object's namespace"`
 	Name      string `json:"name" jsonschema:"the object's name"`
@@ -85,6 +85,9 @@ var actionDescriptions = map[string]string{
 		"annotation, as kubectl rollout restart does. Prefer delete_pod when one pod is the problem.",
 	actions.RerunCronJob: "Run a CronJob once now, as a Job from its template (kubectl create job --from=cronjob/NAME), for a run that " +
 		"failed for a transient reason that has since cleared. Refused while one of its Jobs is still running.",
+	actions.DeleteJob: "Delete one finished Job that a CronJob owns, and its pods: typically a failed run that keeps KubeJobFailed " +
+		"firing after its cause was fixed or a later run succeeded (the alert clears only when the Job is gone). Refused while " +
+		"the Job is running, or if no CronJob owns it.",
 	actions.FluxReconcile: "Ask Flux to reconcile a Kustomization, HelmRelease, GitRepository, HelmRepository or OCIRepository now " +
 		"(the requestedAt annotation), for one that is stuck or behind. Refused if it is suspended.",
 }
@@ -99,7 +102,7 @@ func (s *Server) addActionTools(srv *mcp.Server, run store.Run) {
 			Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(true), OpenWorldHint: ptr(true)},
 		}, func(ctx context.Context, _ *mcp.CallToolRequest, in ActionInput) (*mcp.CallToolResult, any, error) {
 			req := actions.Request{Tool: tool, Kind: in.Kind, Namespace: in.Namespace, Name: in.Name}
-			if tool == actions.DeletePod || tool == actions.RerunCronJob {
+			if tool == actions.DeletePod || tool == actions.RerunCronJob || tool == actions.DeleteJob {
 				req.Kind = ""
 			}
 			return s.clusterActionTool(ctx, run, req, in.Reason)
@@ -277,7 +280,7 @@ func (s *Server) requestApproval(ctx context.Context, run store.Run, in Approval
 		return "", refuse("request_approval needs an incident; this conversation has none")
 	}
 	req := actions.Request{Tool: in.Action, Kind: in.Kind, Namespace: in.Namespace, Name: in.Name}
-	if req.Tool == actions.DeletePod || req.Tool == actions.RerunCronJob {
+	if req.Tool == actions.DeletePod || req.Tool == actions.RerunCronJob || req.Tool == actions.DeleteJob {
 		req.Kind = ""
 	}
 	if err := actions.Check(req); err != nil {

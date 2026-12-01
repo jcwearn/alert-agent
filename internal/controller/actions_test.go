@@ -274,6 +274,28 @@ func TestApprovalOnlyNamespaceNeverCallsTheActor(t *testing.T) {
 	}
 }
 
+func TestDeleteJobNeedsApprovalOutsideAutonomousNamespaces(t *testing.T) {
+	s, _, actor, _ := actionServer(t)
+	cs, _ := mcpSession(t, s, "good")
+	out, isErr := call(t, cs, "delete_job", map[string]any{"namespace": "loki", "name": "compact-29001", "reason": "failed run, cause fixed"})
+	if !isErr || !strings.Contains(out, "approval-only") {
+		t.Fatalf("delete_job in loki: %v %s", isErr, out)
+	}
+	if len(actor.calls) != 0 {
+		t.Errorf("actor called: %+v", actor.calls)
+	}
+
+	// A stray kind is dropped, as for the other kindless actions.
+	out, isErr = call(t, cs, "request_approval", map[string]any{
+		"action": "delete_job", "kind": "Job", "namespace": "loki", "name": "compact-29001", "reason": "failed run, cause fixed"})
+	if isErr {
+		t.Fatalf("request_approval: %s", out)
+	}
+	if req := actor.calls[0].req; req.Tool != actions.DeleteJob || req.Kind != "" || !actor.calls[0].opts.DryRun {
+		t.Errorf("dry run = %+v", actor.calls[0])
+	}
+}
+
 func TestWorkloadActionOutsideTheRunsNamespacesIsRefused(t *testing.T) {
 	s, fs, actor, _ := actionServer(t)
 	s.actions.Autonomous["media"] = true
