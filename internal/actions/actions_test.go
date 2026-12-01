@@ -179,6 +179,69 @@ func TestRerunCronJobRefusesWhileOneRuns(t *testing.T) {
 	}
 }
 
+func TestDeleteJob(t *testing.T) {
+	failed := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "sync-29001", Namespace: "drill", UID: "j1", OwnerReferences: ctrlRef("CronJob", "sync", "c1")},
+		Status: batchv1.JobStatus{Failed: 1}}
+	e, cs := newExecutor(failed)
+
+	res, err := e.Do(t.Context(), Request{Tool: DeleteJob, Namespace: "drill", Name: "sync-29001"}, Options{DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	del := writes(cs)[0].(k8stesting.DeleteActionImpl)
+	if len(del.DeleteOptions.DryRun) != 1 || del.DeleteOptions.DryRun[0] != metav1.DryRunAll {
+		t.Errorf("dry run not sent: %+v", del.DeleteOptions)
+	}
+	if !strings.HasSuffix(strings.SplitN(res.Call, ":", 2)[0], "(dry run)") {
+		t.Errorf("call does not say dry run: %q", res.Call)
+	}
+
+	// The fake clientset ignores dryRun, so the real delete gets a fresh one.
+	e, cs = newExecutor(failed)
+	res, err = e.Do(t.Context(), Request{Tool: DeleteJob, Namespace: "drill", Name: "sync-29001"}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Target != (Object{Kind: "CronJob", Namespace: "drill", Name: "sync"}) || res.Object != (Object{Kind: "Job", Namespace: "drill", Name: "sync-29001"}) {
+		t.Errorf("result = %+v", res)
+	}
+	if !strings.Contains(res.Call, "DELETE jobs.batch drill/sync-29001 uid=j1 as alert-agent-actor: deleted; owner CronJob drill/sync") {
+		t.Errorf("call = %q", res.Call)
+	}
+	del = writes(cs)[0].(k8stesting.DeleteActionImpl)
+	if uid := del.DeleteOptions.Preconditions.UID; uid == nil || *uid != "j1" {
+		t.Errorf("delete has no UID precondition: %+v", del.DeleteOptions)
+	}
+	if p := del.DeleteOptions.PropagationPolicy; p == nil || *p != metav1.DeletePropagationBackground {
+		t.Errorf("delete would orphan the Job's pods: %+v", del.DeleteOptions)
+	}
+	if len(del.DeleteOptions.DryRun) != 0 {
+		t.Errorf("a real delete was sent as a dry run")
+	}
+}
+
+func TestDeleteJobRefuses(t *testing.T) {
+	running := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "sync-1", Namespace: "drill", OwnerReferences: ctrlRef("CronJob", "sync", "c1")},
+		Status: batchv1.JobStatus{Active: 1}}
+	bare := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "migrate", Namespace: "drill"}}
+	helm := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "hook", Namespace: "drill", OwnerReferences: ctrlRef("HelmRelease", "app", "h1")}}
+	e, cs := newExecutor(running, bare, helm)
+	for name, want := range map[string]string{
+		"sync-1":  "still running",
+		"migrate": "no CronJob owns it",
+		"hook":    "owned by HelmRelease app",
+		"absent":  "does not exist",
+	} {
+		_, err := e.Do(t.Context(), Request{Tool: DeleteJob, Namespace: "drill", Name: name}, Options{})
+		if r := refusal(t, err); !strings.Contains(r.Reason, want) {
+			t.Errorf("%s: %q", name, r.Reason)
+		}
+	}
+	if w := writes(cs); len(w) != 0 {
+		t.Errorf("refused deletes still wrote: %v", w)
+	}
+}
+
 func TestRerunJobNameFits(t *testing.T) {
 	long := strings.Repeat("a", 70)
 	if n := RerunJobName(long, 123456); len(n) > 63 || !strings.HasSuffix(n, "-medic-123456") {

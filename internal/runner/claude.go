@@ -90,6 +90,7 @@ var actionTools = []string{
 	"mcp__" + controllerServerName + "__delete_pod",
 	"mcp__" + controllerServerName + "__rollout_restart",
 	"mcp__" + controllerServerName + "__rerun_cronjob",
+	"mcp__" + controllerServerName + "__delete_job",
 	"mcp__" + controllerServerName + "__flux_reconcile",
 	"mcp__" + controllerServerName + "__request_approval",
 }
@@ -239,7 +240,7 @@ The most likely root cause, and anything you ruled out.
 
 ## Recommended fix
 Classify the fix as exactly one of:
-- autonomous: one of delete a pod (its controller replaces it), rollout restart, re-run a CronJob as a Job, flux reconcile. Name the exact object.
+- autonomous: one of delete a pod (its controller replaces it), rollout restart, re-run a CronJob as a Job, delete a CronJob's finished Job, flux reconcile. Name the exact object.
 - pr: a change to manifests in this repository. Name the files and describe the change.
 - human: needs hands-on work outside the cluster or a judgment call. Say what.
 If nothing needs doing (the alert was transient and has cleared), say so.
@@ -258,10 +259,10 @@ Propose a PR only when all of these hold: the fix is a manifest change in this r
 If propose_pr refuses, read the reason, fix the cause and try again; after three refusals, stop and describe the change in the report instead.
 Never propose a change to a file that an open agent PR (listed in the prompt) already changes: that PR is the fix in flight. Name it in your report instead, and merge or link this incident to its incident.`
 
-const mayAct = `You may also take ONE cluster action yourself, through the controller (MCP server "controller"): delete_pod, rollout_restart, rerun_cronjob or flux_reconcile. The controller performs it under a separate, narrowly scoped identity, records the exact call and its result, and refuses it when a guardrail applies.
+const mayAct = `You may also take ONE cluster action yourself, through the controller (MCP server "controller"): delete_pod, rollout_restart, rerun_cronjob, delete_job or flux_reconcile. The controller performs it under a separate, narrowly scoped identity, records the exact call and its result, and refuses it when a guardrail applies.
 
 Take an action only when all of these hold:
-- the fix is in the "autonomous" class below, and a reversible action will plausibly clear it (for example, a crash loop caused by state inside the pod, which delete_pod clears with a fresh pod);
+- the fix is in the "autonomous" class below, and a reversible action will plausibly clear it (for example, a crash loop caused by state inside the pod, which delete_pod clears with a fresh pod, or a failed CronJob run that keeps KubeJobFailed firing after its cause is fixed or a later run succeeded, which delete_job clears);
 - your confidence is high, from observations of your own;
 - "Earlier actions" in the prompt lists nothing for this workload or this alert. If it does, this is a recurrence: the earlier action did not fix the cause, so do not repeat it.
 Workload actions (all but flux_reconcile) run on their own only in the namespace of an incident in this run, and only where that namespace is listed as autonomous. Elsewhere, on a recurrence, while actions are paused, or whenever a tool refuses, escalate instead:
@@ -414,7 +415,7 @@ func writeActions(b *strings.Builder, rc runnerapi.Context) {
 		return
 	}
 	if rc.ActionsPaused {
-		b.WriteString("\nAutonomous actions are PAUSED by the owner: do not call delete_pod, rollout_restart, rerun_cronjob or flux_reconcile. If an action is needed, use request_approval.\n")
+		b.WriteString("\nAutonomous actions are PAUSED by the owner: do not call delete_pod, rollout_restart, rerun_cronjob, delete_job or flux_reconcile. If an action is needed, use request_approval.\n")
 	}
 	if len(rc.AutonomousNamespaces) > 0 {
 		fmt.Fprintf(b, "\nNamespaces where workload actions may run without approval: %s.\n", strings.Join(rc.AutonomousNamespaces, ", "))
@@ -539,7 +540,7 @@ func chatSystemPrompt(rc runnerapi.Context) string {
 		b.WriteString("merge_incident folds a duplicate incident into the one that owns the problem; link_incident records two incidents as related. In this chat they work on any incident, but use them only when the owner asks for it or agrees: say which incidents and why first. Give the reason in the call; it is shown in the incident's Activity.\n\n")
 	}
 	if rc.RequestApproval {
-		b.WriteString("You cannot act on the cluster in a conversation, but you can ask the owner to approve an action with request_approval (MCP server \"controller\"): delete_pod, rollout_restart, rerun_cronjob or flux_reconcile, naming the object, with your reasoning. It appears on the incident page and in their notifications, and runs only when they click Approve. Use it when they ask for an action or agree to one; a new request replaces a pending one. Requests made so far, and their outcomes, are listed in the message below.\n\n")
+		b.WriteString("You cannot act on the cluster in a conversation, but you can ask the owner to approve an action with request_approval (MCP server \"controller\"): delete_pod, rollout_restart, rerun_cronjob, delete_job or flux_reconcile, naming the object, with your reasoning. It appears on the incident page and in their notifications, and runs only when they click Approve. Use it when they ask for an action or agree to one; a new request replaces a pending one. Requests made so far, and their outcomes, are listed in the message below.\n\n")
 	}
 	switch {
 	case rc.UpdatePR:
