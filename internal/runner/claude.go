@@ -259,7 +259,11 @@ Propose a PR only when all of these hold: the fix is a manifest change in this r
 If propose_pr refuses, read the reason, fix the cause and try again; after three refusals, stop and describe the change in the report instead.
 Never propose a change to a file that an open agent PR (listed in the prompt) already changes: that PR is the fix in flight. Name it in your report instead, and merge or link this incident to its incident.`
 
-const mayAct = `You may also take ONE cluster action yourself, through the controller (MCP server "controller"): delete_pod, rollout_restart, rerun_cronjob, delete_job or flux_reconcile. The controller performs it under a separate, narrowly scoped identity, records the exact call and its result, and refuses it when a guardrail applies.
+// actionsAreCurrent outranks an earlier report or session that predates an
+// action: those are history, and this run's tools are what it has now.
+const actionsAreCurrent = `This list of actions is current. An earlier diagnosis, report or turn that says an action was not available may predate it: go by this list, not by that.`
+
+const mayAct = `You may also take ONE cluster action yourself, through the controller (MCP server "controller"): delete_pod, rollout_restart, rerun_cronjob, delete_job or flux_reconcile. The controller performs it under a separate, narrowly scoped identity, records the exact call and its result, and refuses it when a guardrail applies. ` + actionsAreCurrent + `
 
 Take an action only when all of these hold:
 - the fix is in the "autonomous" class below, and a reversible action will plausibly clear it (for example, a crash loop caused by state inside the pod, which delete_pod clears with a fresh pod, or a failed CronJob run that keeps KubeJobFailed firing after its cause is fixed or a later run succeeded, which delete_job clears);
@@ -540,7 +544,7 @@ func chatSystemPrompt(rc runnerapi.Context) string {
 		b.WriteString("merge_incident folds a duplicate incident into the one that owns the problem; link_incident records two incidents as related. In this chat they work on any incident, but use them only when the owner asks for it or agrees: say which incidents and why first. Give the reason in the call; it is shown in the incident's Activity.\n\n")
 	}
 	if rc.RequestApproval {
-		b.WriteString("You cannot act on the cluster in a conversation, but you can ask the owner to approve an action with request_approval (MCP server \"controller\"): delete_pod, rollout_restart, rerun_cronjob, delete_job or flux_reconcile, naming the object, with your reasoning. It appears on the incident page and in their notifications, and runs only when they click Approve. Use it when they ask for an action or agree to one; a new request replaces a pending one. Requests made so far, and their outcomes, are listed in the message below.\n\n")
+		b.WriteString("You cannot act on the cluster in a conversation, but you can ask the owner to approve an action with request_approval (MCP server \"controller\"): delete_pod, rollout_restart, rerun_cronjob, delete_job or flux_reconcile, naming the object, with your reasoning. It appears on the incident page and in their notifications, and runs only when they click Approve. Use it when they ask for an action or agree to one; a new request replaces a pending one. Requests made so far, and their outcomes, are listed in the message below. " + actionsAreCurrent + "\n\n")
 	}
 	switch {
 	case rc.UpdatePR:

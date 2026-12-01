@@ -731,7 +731,7 @@ func TestActionSettings(t *testing.T) {
 		return parsed.Permissions
 	}
 	run := parse(true, false)
-	for _, tool := range []string{"delete_pod", "rollout_restart", "rerun_cronjob", "flux_reconcile", "request_approval"} {
+	for _, tool := range []string{"delete_pod", "rollout_restart", "rerun_cronjob", "delete_job", "flux_reconcile", "request_approval"} {
 		if !contains(run.Allow, "mcp__controller__"+tool) {
 			t.Errorf("alert run: %s not allowed", tool)
 		}
@@ -754,6 +754,17 @@ func TestActionPrompts(t *testing.T) {
 	}
 	if off := systemPrompt(true, true, false); strings.Contains(off, "## Action") || strings.Contains(off, "request_approval") {
 		t.Error("actions off still describes them")
+	}
+
+	// An earlier report that said an action did not exist must not
+	// outweigh the tools this run has (incident #41: a fresh chat read
+	// "deleting a Job isn't one of the actions I can take" and believed it).
+	chat := chatSystemPrompt(runnerapi.Context{Kind: runnerapi.KindChat, RequestApproval: true,
+		Thread: &runnerapi.Thread{Kind: runnerapi.ThreadIncident}, Incident: runnerapi.Incident{ID: 41}})
+	for name, prompt := range map[string]string{"alert run": sp, "chat": chat} {
+		if !strings.Contains(prompt, actionsAreCurrent) {
+			t.Errorf("%s prompt does not say its action list is current", name)
+		}
 	}
 
 	at := time.Date(2026, 11, 25, 20, 0, 0, 0, time.UTC)
