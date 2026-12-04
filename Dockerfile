@@ -7,7 +7,7 @@
 # Base images are pinned by digest. Tool versions are ARGs carrying a
 # `# renovate:` comment, which config:best-practices' Dockerfile manager bumps.
 
-FROM golang:1.27@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666 AS build
+FROM golang:1.27@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS build
 
 WORKDIR /src
 
@@ -23,7 +23,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/alert-agent ./cmd/
 # against a file fetched from the same release is weaker than a pinned hash,
 # but it survives a Renovate bump without a hand edit, and it still catches a
 # corrupt or truncated download.
-FROM golang:1.27@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666 AS tools
+FROM golang:1.27@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS tools
 
 # renovate: datasource=github-releases depName=kubernetes/kubernetes
 ARG KUBECTL_VERSION=v1.37.3
@@ -54,10 +54,10 @@ RUN set -eux; \
 # carries the native binary, so only that is fetched and the runtime image
 # needs no Node. `npm pack` checks the tarball against the registry's
 # integrity hash.
-FROM node:26-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS claude
+FROM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS claude
 
 # renovate: datasource=npm depName=@anthropic-ai/claude-code-linux-x64
-ARG CLAUDE_CODE_VERSION=2.1.332
+ARG CLAUDE_CODE_VERSION=2.1.333
 
 WORKDIR /dl
 RUN set -eux; \
