@@ -28,3 +28,5 @@ make test   # go test -race ./...
 make lint   # golangci-lint at the pinned version
 make run    # controller on :8080
 ```
+
+Tested by agent-hub Phase 4 acceptance.
