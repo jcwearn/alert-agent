@@ -6,9 +6,9 @@ require (
 	github.com/a-h/templ v0.3.1118
 	github.com/fergusstrange/embedded-postgres/v2 v2.0.1
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/modelcontextprotocol/go-sdk v1.9.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/prometheus/client_golang v1.25.0
-	github.com/yuin/goldmark/v2 v2.1.16
+	github.com/yuin/goldmark/v2 v2.1.17
 	k8s.io/api v0.37.3
 	k8s.io/apimachinery v0.37.3
 	k8s.io/client-go v0.37.3

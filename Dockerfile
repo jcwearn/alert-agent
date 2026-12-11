@@ -7,7 +7,7 @@
 # Base images are pinned by digest. Tool versions are ARGs carrying a
 # `# renovate:` comment, which config:best-practices' Dockerfile manager bumps.
 
-FROM golang:1.27@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS build
+FROM golang:1.27@sha256:7e640138cb2c2135ae4b584f492baf015bcb1430e1442a115ea4cb88fa6e6e43 AS build
 
 WORKDIR /src
 
@@ -23,12 +23,12 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/alert-agent ./cmd/
 # against a file fetched from the same release is weaker than a pinned hash,
 # but it survives a Renovate bump without a hand edit, and it still catches a
 # corrupt or truncated download.
-FROM golang:1.27@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS tools
+FROM golang:1.27@sha256:7e640138cb2c2135ae4b584f492baf015bcb1430e1442a115ea4cb88fa6e6e43 AS tools
 
 # renovate: datasource=github-releases depName=kubernetes/kubernetes
-ARG KUBECTL_VERSION=v1.37.3
+ARG KUBECTL_VERSION=v1.37.4
 # renovate: datasource=github-releases depName=fluxcd/flux2
-ARG FLUX_VERSION=v2.10.1
+ARG FLUX_VERSION=v2.10.2
 # renovate: datasource=github-releases depName=kubernetes-sigs/kustomize extractVersion=^kustomize/(?<version>v.+)$
 ARG KUSTOMIZE_VERSION=v5.8.3
 # renovate: datasource=github-releases depName=mikefarah/yq
@@ -54,10 +54,10 @@ RUN set -eux; \
 # carries the native binary, so only that is fetched and the runtime image
 # needs no Node. `npm pack` checks the tarball against the registry's
 # integrity hash.
-FROM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS claude
+FROM node:26-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS claude
 
 # renovate: datasource=npm depName=@anthropic-ai/claude-code-linux-x64
-ARG CLAUDE_CODE_VERSION=2.1.335
+ARG CLAUDE_CODE_VERSION=2.1.339
 
 WORKDIR /dl
 RUN set -eux; \
