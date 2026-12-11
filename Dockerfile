@@ -7,7 +7,7 @@
 # Base images are pinned by digest. Tool versions are ARGs carrying a
 # `# renovate:` comment, which config:best-practices' Dockerfile manager bumps.
 
-FROM golang:1.27@sha256:7e640138cb2c2135ae4b584f492baf015bcb1430e1442a115ea4cb88fa6e6e43 AS build
+FROM golang:1.27@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS build
 
 WORKDIR /src
 
@@ -23,7 +23,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/alert-agent ./cmd/
 # against a file fetched from the same release is weaker than a pinned hash,
 # but it survives a Renovate bump without a hand edit, and it still catches a
 # corrupt or truncated download.
-FROM golang:1.27@sha256:7e640138cb2c2135ae4b584f492baf015bcb1430e1442a115ea4cb88fa6e6e43 AS tools
+FROM golang:1.27@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS tools
 
 # renovate: datasource=github-releases depName=kubernetes/kubernetes
 ARG KUBECTL_VERSION=v1.37.4
@@ -57,7 +57,7 @@ RUN set -eux; \
 FROM node:26-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS claude
 
 # renovate: datasource=npm depName=@anthropic-ai/claude-code-linux-x64
-ARG CLAUDE_CODE_VERSION=2.1.339
+ARG CLAUDE_CODE_VERSION=2.1.340
 
 WORKDIR /dl
 RUN set -eux; \
