@@ -57,7 +57,7 @@ RUN set -eux; \
 FROM node:26-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b AS claude
 
 # renovate: datasource=npm depName=@anthropic-ai/claude-code-linux-x64
-ARG CLAUDE_CODE_VERSION=2.1.347
+ARG CLAUDE_CODE_VERSION=2.1.348
 
 WORKDIR /dl
 RUN set -eux; \
@@ -65,7 +65,7 @@ RUN set -eux; \
     tar -xzf anthropic-ai-claude-code-linux-x64-*.tgz package/claude; \
     install -m 0755 package/claude /usr/local/bin/claude
 
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM debian:trixie-slim@sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747
 
 RUN set -eux; \
     apt-get update; \
