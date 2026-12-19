@@ -54,7 +54,7 @@ RUN set -eux; \
 # carries the native binary, so only that is fetched and the runtime image
 # needs no Node. `npm pack` checks the tarball against the registry's
 # integrity hash.
-FROM node:26-slim@sha256:93330489917cc57bb5e8a42bed374e39b892d93bb7b8389b61e2a139f434016c AS claude
+FROM node:26-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS claude
 
 # renovate: datasource=npm depName=@anthropic-ai/claude-code-linux-x64
 ARG CLAUDE_CODE_VERSION=2.1.348
