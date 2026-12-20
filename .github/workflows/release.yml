@@ -17,6 +17,6 @@ jobs:
     permissions:
       contents: write # git tag + GitHub Release
       packages: write # push to GHCR
-    uses: jcwearn/workflows/.github/workflows/release.yaml@f9d11cbdc670c87b0a156587705ad04fa6268c00 # v1.9.5
+    uses: jcwearn/workflows/.github/workflows/release.yaml@df92a2074d2cf6c45f866d8bdfd1265b6b124c7b # v1.9.6
     with:
       image: ghcr.io/jcwearn/alert-agent
