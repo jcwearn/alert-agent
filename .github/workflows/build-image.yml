@@ -11,4 +11,4 @@ jobs:
   build:
     permissions:
       contents: read
-    uses: jcwearn/workflows/.github/workflows/docker-build.yaml@df92a2074d2cf6c45f866d8bdfd1265b6b124c7b # v1.9.6
+    uses: jcwearn/workflows/.github/workflows/docker-build.yaml@f461700f5280fffe01888b740ee89788ec8992cd # v1.9.7
