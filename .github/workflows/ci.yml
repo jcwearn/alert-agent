@@ -12,7 +12,7 @@ jobs:
       contents: read
     # Renovate keeps this digest current and the comment naming its exact
     # release. Never `# v1`: it fails zizmor's ref-version-mismatch audit.
-    uses: jcwearn/workflows/.github/workflows/go-ci.yaml@df92a2074d2cf6c45f866d8bdfd1265b6b124c7b # v1.9.6
+    uses: jcwearn/workflows/.github/workflows/go-ci.yaml@f461700f5280fffe01888b740ee89788ec8992cd # v1.9.7
     with:
       # The store tests start a real Postgres through embedded-postgres, which
       # downloads its binaries from Maven Central into this directory on every
